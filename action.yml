@@ -1,0 +1,54 @@
+name: 'CodonDev EAA & WCAG Accessibility Audit'
+description: 'Audit any live URL for WCAG 2.2 AA / EAA failures and fake overlay widgets via www.codondev.com (zero API key).'
+author: 'CodonDev'
+branding:
+  icon: 'check-circle'
+  color: 'orange'
+inputs:
+  url:
+    description: 'Live URL to audit (e.g. https://your-store.com)'
+    required: true
+  min-score:
+    description: 'Fail the workflow if the score is below this threshold (0-100)'
+    required: false
+    default: '75'
+outputs:
+  score:
+    description: 'Accessibility score (0-100)'
+    value: ${{ steps.audit.outputs.score }}
+  grade:
+    description: 'Letter grade (A-F)'
+    value: ${{ steps.audit.outputs.grade }}
+  share-url:
+    description: 'Permanent shareable CodonDev report URL'
+    value: ${{ steps.audit.outputs.share_url }}
+  overlays:
+    description: 'Detected overlay widgets (comma-separated)'
+    value: ${{ steps.audit.outputs.overlays }}
+runs:
+  using: 'composite'
+  steps:
+    - id: audit
+      shell: bash
+      run: |
+        set -euo pipefail
+        ENCODED=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "${{ inputs.url }}")
+        RESP=$(curl -sf "https://www.codondev.com/api/v1/audit?url=${ENCODED}")
+        SCORE=$(echo "$RESP" | jq -r '.score // 0')
+        GRADE=$(echo "$RESP" | jq -r '.grade // "F"')
+        SHARE=$(echo "$RESP" | jq -r '.shareUrl // "https://www.codondev.com/"')
+        OVERLAYS=$(echo "$RESP" | jq -r '(.overlays // []) | map(.name) | join(", ")')
+        echo "score=$SCORE" >> "$GITHUB_OUTPUT"
+        echo "grade=$GRADE" >> "$GITHUB_OUTPUT"
+        echo "share_url=$SHARE" >> "$GITHUB_OUTPUT"
+        echo "overlays=$OVERLAYS" >> "$GITHUB_OUTPUT"
+        {
+          echo "### CodonDev EAA Audit: ${SCORE}/100 (${GRADE})"
+          echo "- Target: ${{ inputs.url }}"
+          echo "- Full report: ${SHARE}"
+          echo "- Overlays detected: ${OVERLAYS:-None}"
+        } >> "$GITHUB_STEP_SUMMARY"
+        if [ "$SCORE" -lt "${{ inputs.min-score }}" ]; then
+          echo "::error::CodonDev score ${SCORE} is below threshold ${{ inputs.min-score }}. Report: ${SHARE}"
+          exit 1
+        fi
